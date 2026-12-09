@@ -1,5 +1,12 @@
 # multitars
 
+## 1.0.4
+
+### Patch Changes
+
+- Reduce peak memory when reading large, known-size `StreamFile` bodies with `bytes()` or `arrayBuffer()` by filling the output buffer as chunks arrive
+  Submitted by [@kitten](https://github.com/kitten) (See [#54](https://github.com/expo/multitars/pull/54))
+
 ## 1.0.3
 
 ### Patch Changes
