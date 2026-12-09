@@ -13,14 +13,28 @@ async function streamToBuffer(
   let prefix: Uint8Array<ArrayBuffer> | undefined;
   const chunks: Uint8Array[] = [];
   let byteLength = 0;
+  // Don't let a short body force an allocation disproportionate to bytes received.
+  const preallocateAt = Math.ceil(capacity / 2);
   for await (const chunk of streamToAsyncIterable(stream)) {
     if (!chunk.byteLength) continue;
     const nextLength = byteLength + chunk.byteLength;
-    if (byteLength === 0 && nextLength <= capacity) {
+    if (
+      byteLength < preallocateAt &&
+      nextLength >= preallocateAt &&
+      nextLength < capacity
+    ) {
       try {
         prefix = new Uint8Array(capacity);
       } catch (error) {
         if (!(error instanceof RangeError)) throw error;
+      }
+      if (prefix) {
+        let offset = 0;
+        for (const buffered of chunks) {
+          prefix.set(buffered, offset);
+          offset += buffered.byteLength;
+        }
+        chunks.length = 0;
       }
     }
     if (prefix && nextLength <= prefix.byteLength) {
@@ -42,10 +56,10 @@ async function streamToBuffer(
   }
 
   const buffer = new Uint8Array(byteLength);
-  let byteIndex = 0;
+  let offset = 0;
   for (const chunk of chunks) {
-    buffer.set(chunk, byteIndex);
-    byteIndex += chunk.byteLength;
+    buffer.set(chunk, offset);
+    offset += chunk.byteLength;
   }
   return buffer;
 }
