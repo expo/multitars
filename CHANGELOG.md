@@ -1,5 +1,12 @@
 # multitars
 
+## 1.0.5
+
+### Patch Changes
+
+- Delay preallocation in `StreamFile.bytes()` and `arrayBuffer()` until at least half the declared size has arrived, so a short body cannot trigger a disproportionately large allocation
+  Submitted by [@kitten](https://github.com/kitten) (See [#56](https://github.com/expo/multitars/pull/56))
+
 ## 1.0.4
 
 ### Patch Changes
