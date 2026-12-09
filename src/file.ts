@@ -1,22 +1,50 @@
 import { streamToAsyncIterable } from './conversions';
 
+const MIN_PREALLOCATE_BYTES = 128 * 1024 * 1024;
+
 async function streamToBuffer(
-  stream: ReadableStream<Uint8Array>
+  stream: ReadableStream<Uint8Array>,
+  sizeHint: number
 ): Promise<Uint8Array<ArrayBuffer>> {
-  let byteLength = 0;
+  const capacity =
+    sizeHint >= MIN_PREALLOCATE_BYTES && Number.isSafeInteger(sizeHint)
+      ? sizeHint
+      : 0;
+  let prefix: Uint8Array<ArrayBuffer> | undefined;
   const chunks: Uint8Array[] = [];
+  let byteLength = 0;
   for await (const chunk of streamToAsyncIterable(stream)) {
-    byteLength += chunk.byteLength;
-    chunks.push(chunk);
+    if (!chunk.byteLength) continue;
+    const nextLength = byteLength + chunk.byteLength;
+    if (byteLength === 0 && nextLength <= capacity) {
+      try {
+        prefix = new Uint8Array(capacity);
+      } catch (error) {
+        if (!(error instanceof RangeError)) throw error;
+      }
+    }
+    if (prefix && nextLength <= prefix.byteLength) {
+      prefix.set(chunk, byteLength);
+    } else {
+      if (prefix) {
+        chunks.push(prefix.subarray(0, byteLength));
+        prefix = undefined;
+      }
+      chunks.push(chunk);
+    }
+    byteLength = nextLength;
   }
+
+  if (prefix) {
+    return byteLength === prefix.byteLength
+      ? prefix
+      : prefix.slice(0, byteLength);
+  }
+
   const buffer = new Uint8Array(byteLength);
-  for (
-    let chunkIndex = 0, byteIndex = 0;
-    chunkIndex < chunks.length;
-    chunkIndex++
-  ) {
-    const chunk = chunks[chunkIndex];
-    buffer.set(chunk as Uint8Array, byteIndex);
+  let byteIndex = 0;
+  for (const chunk of chunks) {
+    buffer.set(chunk, byteIndex);
     byteIndex += chunk.byteLength;
   }
   return buffer;
@@ -93,7 +121,7 @@ export class StreamFile extends fileClass() implements File {
   }
 
   async bytes() {
-    return await streamToBuffer(this.#stream);
+    return await streamToBuffer(this.#stream, this.#size);
   }
 
   async arrayBuffer() {
