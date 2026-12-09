@@ -1,4 +1,4 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import { StreamFile } from '../file';
 
 describe('StreamFile', () => {
@@ -23,11 +23,28 @@ describe('StreamFile', () => {
     expect(await file.bytes()).toEqual(new Uint8Array(0));
   });
 
-  it('returns only the bytes read when an eligible hint overestimates the size', async () => {
-    const file = new StreamFile(['abc'], '', { size: 128 * 1024 * 1024 });
-    const buffer = await file.arrayBuffer();
-    expect(buffer.byteLength).toBe(3);
-    expect(new TextDecoder().decode(buffer)).toBe('abc');
+  it('does not allocate from a large hint when only a small body arrives', async () => {
+    const size = 1024 * 1024 * 1024;
+    const file = new StreamFile(['abc'], '', { size });
+    const allocate = vi.fn();
+    const original = Uint8Array;
+    vi.stubGlobal(
+      'Uint8Array',
+      new Proxy(original, {
+        construct(target, args) {
+          allocate(...args);
+          return Reflect.construct(target, args);
+        },
+      })
+    );
+    try {
+      const buffer = await file.arrayBuffer();
+      expect(buffer.byteLength).toBe(3);
+      expect(new TextDecoder().decode(buffer)).toBe('abc');
+      expect(allocate).not.toHaveBeenCalledWith(size);
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 
   it('decodes independent text streams concurrently', async () => {
