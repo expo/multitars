@@ -68,6 +68,8 @@ Returns an async iterable (as `AsyncGenerator`) of `TarFile`, for files in the T
 
 When a `TarFile`/`TarChunk` isn't consumed, it's skipped before the next one is emitted.
 
+`untar()` rejects PAX headers larger than 256 KiB and PAX or GNU paths and link targets larger than 96 KiB in the archive.
+
 ### `tar(entries: ReadableStreamLike<TarChunk | TarFile> | Iterable<TarChunk | TarFile>) => AsyncGenerator<Uint8Array>`
 
 - Accepts a stream of `TarChunk`s and `TarFile`s
