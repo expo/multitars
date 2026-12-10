@@ -16,12 +16,24 @@ import {
   blockPad,
 } from './tarShared';
 
+const MAX_PATH_BYTES = 96 * 1024;
+const MAX_PAX_BYTES = 256 * 1024;
+
+function pathTooLong(): Error {
+  return new Error(
+    `Invalid Tar: Path or link target exceeds ${MAX_PATH_BYTES} bytes`
+  );
+}
+
 async function decodePax(
   reader: ReadableStreamBlockReader,
   gax: Partial<TarHeader> | null,
   header: Partial<TarHeader>,
   size: number
 ) {
+  if (size > MAX_PAX_BYTES) {
+    throw new Error(`Invalid Tar: PAX header exceeds ${MAX_PAX_BYTES} bytes`);
+  }
   let remaining = size;
   const chunks: Uint8Array[] = [];
   while (remaining > 0) {
@@ -40,12 +52,19 @@ async function decodePax(
   for (let from = 0, to = 0; from < pax.byteLength; to = from) {
     while (to < pax.byteLength && pax[to] !== 32) to++;
     const length = parseInt(decoder.decode(pax.subarray(from, to)), 10);
-    if (!length || length != length) break;
-    if (pax[from + length - 1] !== 10) break;
-    const entry = decoder.decode(pax.subarray(to + 1, from + length - 1));
+    const end = from + length - 1;
+    if (!(end > to && end < pax.byteLength) || pax[end] !== 10) break;
+    const entry = decoder.decode(pax.subarray(to + 1, end));
     const keyIndex = entry.indexOf('=');
     if (keyIndex === -1) break;
     const key = entry.slice(0, keyIndex);
+    // Both path keys are ASCII, so their string length is also their byte length.
+    if (
+      (key === 'path' || key === 'linkpath') &&
+      end - to - keyIndex - 2 > MAX_PATH_BYTES
+    ) {
+      throw pathTooLong();
+    }
     const value = entry.slice(keyIndex + 1);
     from += length;
     switch (key) {
@@ -111,6 +130,8 @@ async function decodeLongString(
   reader: ReadableStreamBlockReader,
   size: number
 ): Promise<string> {
+  // GNU long names conventionally include a terminating NUL in the payload size.
+  if (size > MAX_PATH_BYTES + 1) throw pathTooLong();
   const decoder = new TextDecoder('utf-8', { ignoreBOM: true });
   let remaining = size;
   let output = '';
@@ -119,12 +140,15 @@ async function decodeLongString(
     let block = await reader.read();
     if (!block || block.byteLength !== reader.blockSize)
       throw new Error('Invalid Tar: Unexpected EOF while parsing long string');
-    remaining -= block.byteLength;
     if (endIndex === -1) {
+      block = block.subarray(0, remaining);
       endIndex = block.indexOf(0);
       if (endIndex > -1) block = block.subarray(0, endIndex);
+      if (size - remaining + block.byteLength > MAX_PATH_BYTES)
+        throw pathTooLong();
       output += decoder.decode(block, { stream: true });
     }
+    remaining -= reader.blockSize;
   }
   output += decoder.decode();
   return output;

@@ -95,7 +95,88 @@ function patchHeader(header: Buffer) {
   header.write(`${checksum.toString(8).padStart(6, '0')}\0 `, 148, 'ascii');
 }
 
+function metadataTar(
+  type: string,
+  payload: Blob,
+  size = payload.size,
+  link = type === 'K'
+) {
+  const header = (name: string, flag: string, size: number) => {
+    const bytes = Buffer.alloc(512);
+    bytes.write(name);
+    bytes.write(size.toString(8).padStart(11, '0'), 124);
+    bytes.write(flag, 156);
+    bytes.write('ustar', 257);
+    patchHeader(bytes);
+    return bytes;
+  };
+  const meta = header('meta', type, size);
+  const padding = new Uint8Array((512 - (size % 512)) % 512);
+  const file = header('base.txt', link ? '2' : '0', 0);
+  return new Blob(
+    size === payload.size ? [meta, payload, padding, file] : [meta]
+  ).stream();
+}
+
 describe('untar', () => {
+  it.each(['x', 'g', 'L', 'K'])(
+    'rejects an oversized %s metadata header before reading its body',
+    async type => {
+      const isPax = type === 'x' || type === 'g';
+      const size = isPax ? 256 * 1024 + 1 : 96 * 1024 + 2;
+      const entries = untar(metadataTar(type, new Blob([]), size));
+      await expect(entries.next()).rejects.toThrow(
+        isPax
+          ? 'PAX header exceeds 262144 bytes'
+          : 'Path or link target exceeds 98304 bytes'
+      );
+    }
+  );
+
+  it.each([
+    ['x', 'path', 'name'],
+    ['x', 'linkpath', 'linkname'],
+    ['L', null, 'name'],
+    ['K', null, 'linkname'],
+  ] as const)(
+    'limits %s %s to 96 KiB in archive bytes',
+    async (type, key, field) => {
+      const path = '界'.repeat(32 * 1024);
+      for (const oversized of [false, true]) {
+        const value = path + (oversized ? 'a' : '');
+        const record = ` ${key}=${value}\n`;
+        const payload = new Blob(
+          key
+            ? [String(Buffer.byteLength(record) + 5), record]
+            : [value, oversized ? '' : '\0']
+        );
+        const entries = untar(
+          metadataTar(type, payload, payload.size, field === 'linkname')
+        );
+        if (oversized) {
+          await expect(entries.next()).rejects.toThrow(
+            'Path or link target exceeds 98304 bytes'
+          );
+        } else {
+          expect((await entries.next()).value[field]).toBe(path);
+          await entries.return(undefined);
+        }
+      }
+    }
+  );
+
+  it('accepts a PAX payload at the header limit', async () => {
+    const prefix = '262144 comment=';
+    const payload = new Blob([
+      prefix,
+      'a'.repeat(256 * 1024 - prefix.length - 1),
+      '\n',
+    ]);
+    const entries = untar(metadataTar('x', payload));
+    expect((await entries.next()).value.name).toBe('base.txt');
+    await entries.return(undefined);
+  });
+
   it('releases the input stream when parsing fails', async () => {
     const tarball = new Blob([new Uint8Array([1])]).stream();
 
