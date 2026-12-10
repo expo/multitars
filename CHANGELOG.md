@@ -1,5 +1,12 @@
 # multitars
 
+## 1.0.6
+
+### Patch Changes
+
+- `untar()` now rejects PAX headers larger than 256 KiB and PAX or GNU paths and link targets longer than 96 KiB. `tar()` output is unchanged
+  Submitted by [@kitten](https://github.com/kitten) (See [#58](https://github.com/expo/multitars/pull/58))
+
 ## 1.0.5
 
 ### Patch Changes
